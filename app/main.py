@@ -156,6 +156,46 @@ def startup():
 
             db.add(admin)
             db.commit()
+
+def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db)
+):
+    try:
+        payload = jwt.decode(
+            token,
+            JWT_SECRET,
+            algorithms=[JWT_ALGORITHM],
+            options={"require": ["sub", "exp"]}
+        )
+
+        user_id = int(payload["sub"])
+
+    except (jwt.InvalidTokenError, ValueError, KeyError):
+        raise HTTPException(
+            status_code=401,
+            detail="جلسة غير صالحة أو منتهية",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    user = db.get(User, user_id)
+
+    if not user or not user.active:
+        raise HTTPException(
+            status_code=401,
+            detail="الحساب غير متاح"
+        )
+
+    return user
+def require_admin(
+    user: User = Depends(get_current_user)
+):
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="ليس لديك صلاحية الوصول"
+        )
+    return user
 @app.get("/")
 def home():
     return FileResponse(
@@ -166,7 +206,7 @@ def home():
 def health():
     return {"status": "ok"}
 
-@app.post("/branches")
+"@app.post(""/branches"", dependencies=[Depends(require_admin)])"
 def create_branch(data: BranchIn, db: Session = Depends(get_db)):
     item = Branch(name=data.name.strip())
     db.add(item)
@@ -178,11 +218,11 @@ def create_branch(data: BranchIn, db: Session = Depends(get_db)):
         raise HTTPException(409, "اسم الفرع مستخدم أو تعذر حفظ البيانات")
     return {"id": item.id, "name": item.name}
 
-@app.get("/branches")
+@app.get("/branches", dependencies=[Depends(require_admin)])
 def list_branches(db: Session = Depends(get_db)):
     return [{"id": x.id, "name": x.name} for x in db.scalars(select(Branch).order_by(Branch.id))]
 
-@app.post("/employees")
+@app.post("/employees", dependencies=[Depends(require_admin)])
 def create_employee(data: EmployeeIn, db: Session = Depends(get_db)):
     if not db.get(Branch, data.branch_id):
         raise HTTPException(404, "الفرع غير موجود")
@@ -196,14 +236,14 @@ def create_employee(data: EmployeeIn, db: Session = Depends(get_db)):
         raise HTTPException(409, "رقم الموظف مستخدم أو تعذر حفظ البيانات")
     return {"id": item.id, "employee_number": item.employee_number, "full_name": item.full_name}
 
-@app.get("/employees")
+@app.get("/employees", dependencies=[Depends(require_admin)])
 def list_employees(db: Session = Depends(get_db)):
     return [{
         "id": x.id, "employee_number": x.employee_number,
         "full_name": x.full_name, "branch_id": x.branch_id, "active": x.active
     } for x in db.scalars(select(Employee).order_by(Employee.id))]
 
-@app.post("/devices")
+@app.post("/devices", dependencies=[Depends(require_admin)])
 def create_device(data: DeviceIn, db: Session = Depends(get_db)):
     if not db.get(Branch, data.branch_id):
         raise HTTPException(404, "الفرع غير موجود")
@@ -217,14 +257,14 @@ def create_device(data: DeviceIn, db: Session = Depends(get_db)):
         raise HTTPException(409, "رمز الجهاز مستخدم أو تعذر حفظ البيانات")
     return {"id": item.id, "device_code": item.device_code, "name": item.name}
 
-@app.get("/devices")
+@app.get("/devices", dependencies=[Depends(require_admin)])
 def list_devices(db: Session = Depends(get_db)):
     return [{
         "id": x.id, "device_code": x.device_code, "name": x.name,
         "branch_id": x.branch_id, "model": x.model
     } for x in db.scalars(select(Device).order_by(Device.id))]
 
-@app.post("/punches")
+@app.post("/punches", dependencies=[Depends(require_admin)])
 def receive_punch(data: PunchIn, db: Session = Depends(get_db)):
     employee = db.scalar(select(Employee).where(Employee.employee_number == data.employee_number))
     device = db.scalar(select(Device).where(Device.device_code == data.device_code))
@@ -249,7 +289,7 @@ def receive_punch(data: PunchIn, db: Session = Depends(get_db)):
     db.refresh(item)
     return {"id": item.id, "status": "saved", "punch_type": item.punch_type}
 
-@app.get("/punches")
+@app.get("/punches", dependencies=[Depends(require_admin)])
 def list_punches(db: Session = Depends(get_db)):
     rows = db.scalars(select(Punch).order_by(Punch.device_datetime.desc()).limit(500)).all()
     return [{
@@ -258,7 +298,7 @@ def list_punches(db: Session = Depends(get_db)):
         "received_at": p.received_at, "punch_type": p.punch_type, "source": p.source
     } for p in rows]
 
-@app.patch("/punches/{punch_id}")
+@app.patch("/punches/{punch_id}", dependencies=[Depends(require_admin)])
 def edit_punch(punch_id: int, data: PunchEdit, db: Session = Depends(get_db)):
     if data.punch_type not in {"check_in", "check_out", "extra"}:
         raise HTTPException(400, "نوع البصمة غير صحيح")
@@ -316,36 +356,6 @@ def login(
         "full_name": user.full_name,
         "role": user.role
     }
-def get_current_user(
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-):
-    try:
-        payload = jwt.decode(
-            token,
-            JWT_SECRET,
-            algorithms=[JWT_ALGORITHM],
-            options={"require": ["sub", "exp"]}
-        )
-
-        user_id = int(payload["sub"])
-
-    except (jwt.InvalidTokenError, ValueError, KeyError):
-        raise HTTPException(
-            status_code=401,
-            detail="جلسة غير صالحة أو منتهية",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-
-    user = db.get(User, user_id)
-
-    if not user or not user.active:
-        raise HTTPException(
-            status_code=401,
-            detail="الحساب غير متاح"
-        )
-
-    return user
 
 
 @app.get("/me")
