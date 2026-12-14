@@ -206,7 +206,7 @@ def home():
 def health():
     return {"status": "ok"}
 
-"@app.post(""/branches"", dependencies=[Depends(require_admin)])"
+@app.post("/branches", dependencies=[Depends(require_admin)])
 def create_branch(data: BranchIn, db: Session = Depends(get_db)):
     item = Branch(name=data.name.strip())
     db.add(item)
