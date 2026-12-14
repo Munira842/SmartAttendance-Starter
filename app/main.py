@@ -359,3 +359,46 @@ def get_my_account(
         "role": user.role,
         "branch_id": user.branch_id
     }
+def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db)
+):
+    try:
+        payload = jwt.decode(
+            token,
+            JWT_SECRET,
+            algorithms=[JWT_ALGORITHM],
+            options={"require": ["sub", "exp"]}
+        )
+
+        user_id = int(payload["sub"])
+
+    except (jwt.InvalidTokenError, ValueError, KeyError):
+        raise HTTPException(
+            status_code=401,
+            detail="جلسة غير صالحة أو منتهية",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    user = db.get(User, user_id)
+
+    if not user or not user.active:
+        raise HTTPException(
+            status_code=401,
+            detail="الحساب غير متاح"
+        )
+
+    return user
+
+
+@app.get("/me")
+def get_my_account(
+    user: User = Depends(get_current_user)
+):
+    return {
+        "id": user.id,
+        "username": user.username,
+        "full_name": user.full_name,
+        "role": user.role,
+        "branch_id": user.branch_id
+    }
