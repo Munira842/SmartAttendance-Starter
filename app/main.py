@@ -134,6 +134,28 @@ app = FastAPI(title="SmartAttendance API", version="0.1.0")
 def startup():
     Base.metadata.create_all(bind=engine)
 
+    with SessionLocal() as db:
+
+        username = os.environ["ADMIN_USERNAME"]
+        password = os.environ["ADMIN_PASSWORD"]
+        full_name = os.getenv("ADMIN_FULL_NAME", "مدير النظام")
+
+        existing = db.scalar(
+            select(User).where(User.username == username)
+        )
+
+        if not existing:
+
+            admin = User(
+                username=username,
+                password_hash=password_hash.hash(password),
+                full_name=full_name,
+                role="admin",
+                active=True
+            )
+
+            db.add(admin)
+            db.commit()
 @app.get("/")
 def home():
     return FileResponse(
