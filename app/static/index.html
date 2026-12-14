@@ -223,6 +223,12 @@ th {
     border-radius: 8px;
     cursor: pointer;
 }
+
+.report-controls {display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0;}
+.report-controls label {display:grid;gap:6px;font-size:14px;}
+.report-controls input,.report-controls select,.report-controls button {padding:11px;border:1px solid #d1d5db;border-radius:8px;font:inherit;}
+.report-controls button {background:#14283f;color:white;cursor:pointer;}
+@media print { .sidebar,.header,.report-controls,#errorMessage {display:none!important;} .main {margin:0;padding:0;} .panel {overflow:visible;padding:0;} }
 </style>
 </head>
 
@@ -371,7 +377,17 @@ th {
 
 </section> 
     <section id="devices" class="hidden panel"></section>
-    <section id="attendance" class="hidden panel"></section>
+    <section id="attendance" class="hidden panel">
+<h3>تقرير الحضور والانصراف</h3>
+<div class="report-controls">
+<button onclick="moveDay(-1)">اليوم السابق</button><button onclick="setToday()">اليوم</button><button onclick="moveDay(1)">اليوم التالي</button>
+</div><div class="report-controls">
+<label>من <input type="date" id="reportStart"></label><label>إلى <input type="date" id="reportEnd"></label>
+<label>الفرع <select id="reportBranch"><option value="">جميع الفروع</option></select></label>
+<label>بحث <input id="reportSearch" placeholder="اسم أو رقم الموظف"></label>
+<button onclick="loadReport()">عرض / تحديث</button><button onclick="exportReport()">تحميل Excel</button><button onclick="window.print()">طباعة / PDF</button>
+</div><p id="reportStatus" role="status"></p><div id="reportTable"></div>
+</section>
     <section id="extra" class="hidden panel"></section>
 
     <p id="errorMessage" style="color: red;"></p>
@@ -415,6 +431,7 @@ function showPage(page, button) {
     });
 
     button.classList.add("active");
+    if (page === "attendance") loadReport();
 }
 
 async function getData(endpoint) {
@@ -534,8 +551,11 @@ document.getElementById("branchesTable").innerHTML =
 
         const headers = ["الموظف", "الفرع", "التاريخ والوقت", "النوع"];
 
-        document.getElementById("attendance").innerHTML =
-            createTable(headers, punchRows(punches));
+        const branchFilter = document.getElementById("reportBranch");
+        const selected = branchFilter.value;
+        branchFilter.replaceChildren(new Option("جميع الفروع", ""));
+        branches.forEach(b => branchFilter.add(new Option(b.name, b.id)));
+        branchFilter.value = selected;
 
         document.getElementById("extra").innerHTML =
             createTable(
@@ -692,6 +712,53 @@ function logout() {
     }
 
 });
+
+const reportStart = document.getElementById("reportStart");
+const reportEnd = document.getElementById("reportEnd");
+const reportStatus = document.getElementById("reportStatus");
+let reportVersion = 0;
+function todayKey() {
+    const parts = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Riyadh",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+    const part = k => parts.find(p => p.type === k).value;
+    return `${part("year")}-${part("month")}-${part("day")}`;
+}
+reportStart.value = reportEnd.value = todayKey();
+function setToday() {reportStart.value = reportEnd.value = todayKey();loadReport();}
+function moveDay(n) {
+    const d = new Date((reportStart.value || todayKey()) + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate()+n);
+    reportStart.value = reportEnd.value = d.toISOString().slice(0,10);
+    loadReport();
+}
+function reportQuery() {
+    if (!reportStart.value || !reportEnd.value || reportStart.value > reportEnd.value) throw new Error("اختاري فترة صحيحة");
+    const q = new URLSearchParams({start_date:reportStart.value,end_date:reportEnd.value,search:document.getElementById("reportSearch").value.trim()});
+    const branch = document.getElementById("reportBranch").value;
+    if(branch) q.set("branch_id",branch);
+    return q.toString();
+}
+async function loadReport() {
+    const version = ++reportVersion;
+    document.getElementById("reportTable").innerHTML = "";
+    reportStatus.textContent = "جاري تحميل التقرير...";
+    try {
+        const data = await getData("/reports/attendance?"+reportQuery());
+        if(version !== reportVersion) return;
+        document.getElementById("reportTable").innerHTML = createTable(data.headers,data.rows);
+        reportStatus.textContent = `${reportStart.value} — ${reportEnd.value} | ${data.rows.length} سجل يومي`;
+    } catch(e) {if(version === reportVersion) reportStatus.textContent=e.message;}
+}
+async function exportReport() {
+    try {
+        const response = await fetch("/reports/attendance/excel?"+reportQuery(), {headers:{Authorization:"Bearer "+accessToken}});
+        if(response.status===401){logout();return;}
+        if(!response.ok) throw new Error("تعذر تصدير التقرير، تحققي من الفترة");
+        const url = URL.createObjectURL(await response.blob());
+        const a = document.createElement("a");a.href=url;a.download=`attendance-${reportStart.value}-${reportEnd.value}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch(e){reportStatus.textContent=e.message;}
+}
+for(const id of ["reportStart","reportEnd","reportBranch"]) document.getElementById(id).addEventListener("change",loadReport);
+ document.getElementById("reportSearch").addEventListener("change",loadReport);
 </script>
 
 </body>
