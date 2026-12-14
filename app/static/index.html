@@ -201,6 +201,28 @@ th {
 .hidden {
     display: none !important;
 }
+    #branchForm {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+}
+
+#branchForm input {
+    padding: 12px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    width: 250px;
+}
+
+#branchForm button {
+    background: #3279b7;
+    color: white;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+}
 </style>
 </head>
 
@@ -323,7 +345,31 @@ th {
     </section>
 
     <section id="employees" class="hidden panel"></section>
-    <section id="branches" class="hidden panel"></section>
+<section id="branches" class="hidden panel">
+
+    <h3>إدارة الفروع</h3>
+
+    <form id="branchForm">
+
+        <input
+            type="text"
+            id="branchName"
+            placeholder="اسم الفرع"
+            maxlength="120"
+            required
+        >
+
+        <button type="submit">
+            إضافة فرع
+        </button>
+
+    </form>
+
+    <p id="branchMessage"></p>
+
+    <div id="branchesTable"></div>
+
+</section> 
     <section id="devices" class="hidden panel"></section>
     <section id="attendance" class="hidden panel"></section>
     <section id="extra" class="hidden panel"></section>
@@ -462,8 +508,8 @@ async function loadDashboard() {
                 ])
             );
 
-        document.getElementById("branches").innerHTML =
-            createTable(
+document.getElementById("branchesTable").innerHTML =
+    createTable(
                 ["رقم الفرع", "اسم الفرع"],
                 branches.map(b => [b.id, b.name])
             );
@@ -589,6 +635,63 @@ function logout() {
     window.location.reload();
 
 }
+    document.getElementById("branchForm")
+    .addEventListener("submit", async function(event) {
+
+    event.preventDefault();
+
+    const message = document.getElementById("branchMessage");
+    const name = document.getElementById("branchName").value.trim();
+
+    if (!name) {
+        message.style.color = "red";
+        message.textContent = "أدخلي اسم الفرع";
+        return;
+    }
+
+    try {
+
+        const response = await fetch("/branches", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + accessToken
+            },
+            body: JSON.stringify({
+                name: name
+            })
+        });
+
+        if (response.status === 401) {
+            logout();
+            return;
+        }
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                typeof data.detail === "string"
+                    ? data.detail
+                    : "تعذر إضافة الفرع"
+            );
+        }
+
+        message.style.color = "green";
+        message.textContent = "تم إضافة الفرع بنجاح";
+
+        document.getElementById("branchForm").reset();
+
+        await loadDashboard();
+
+    } catch (error) {
+
+        message.style.color = "red";
+        message.textContent = error.message;
+
+    }
+
+});
 </script>
 
 </body>
