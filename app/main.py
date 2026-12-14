@@ -271,3 +271,48 @@ def edit_punch(punch_id: int, data: PunchEdit, db: Session = Depends(get_db)):
     item.source = "manual"
     db.commit()
     return {"status": "updated", "id": item.id}
+@app.post("/login")
+def login(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db)
+):
+    user = db.scalar(
+        select(User).where(
+            User.username == form_data.username
+        )
+    )
+
+    if (
+        not user
+        or not user.active
+        or not password_hash.verify(
+            form_data.password,
+            user.password_hash
+        )
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="اسم المستخدم أو كلمة المرور غير صحيحة",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    expires = datetime.now(timezone.utc) + timedelta(
+        minutes=ACCESS_TOKEN_EXPIRE_MINUTES
+    )
+
+    token = jwt.encode(
+        {
+            "sub": str(user.id),
+            "role": user.role,
+            "exp": expires
+        },
+        JWT_SECRET,
+        algorithm=JWT_ALGORITHM
+    )
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "full_name": user.full_name,
+        "role": user.role
+    }
