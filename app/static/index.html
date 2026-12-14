@@ -229,7 +229,7 @@ th {
 .report-controls input,.report-controls select,.report-controls button {padding:11px;border:1px solid #d1d5db;border-radius:8px;font:inherit;}
 .report-controls button {background:#14283f;color:white;cursor:pointer;}
 @media print { .sidebar,.header,.report-controls,#errorMessage {display:none!important;} .main {margin:0;padding:0;} .panel {overflow:visible;padding:0;} }
-</style>
+.user-tools{display:flex;gap:10px;flex-wrap:wrap}.user-tools input,.user-tools select,.user-tools button,#usersTable button{padding:10px;border:1px solid #ddd;border-radius:8px;font:inherit} .user-tools button,#usersTable button{background:#3279b7;color:white;cursor:pointer;margin:3px}</style>
 </head>
 
 <body>
@@ -303,7 +303,7 @@ th {
     <button onclick="showPage('extra', this)">
         البصمات الإضافية
     </button>
-<p id="userName"></p>
+<button id="usersNav" class="hidden" onclick="showPage('users', this)">إدارة المستخدمين</button><p id="userName"></p>
 
 <button onclick="logout()" style="background:#b91c1c;">
     تسجيل الخروج
@@ -390,13 +390,14 @@ th {
 </section>
     <section id="extra" class="hidden panel"></section>
 
-    <p id="errorMessage" style="color: red;"></p>
+    <section id="users" class="hidden panel"><h3>إنشاء حساب</h3><form id="userForm" class="user-tools"><input id="newUsername" placeholder="اسم المستخدم" required minlength="3" maxlength="100"><input id="newFullName" placeholder="الاسم الكامل" required maxlength="160"><input id="newPassword" type="password" placeholder="كلمة المرور (12 حرفاً على الأقل)" minlength="12" maxlength="128" required autocomplete="new-password"><select id="newRole"><option value="branch">مسؤول فرع</option><option value="hr">الموارد البشرية</option></select><select id="newBranch" required></select><button>إنشاء حساب</button></form><p id="usersMessage" role="status"></p><div id="usersTable"></div></section><p id="errorMessage" style="color: red;"></p>
 
 </main>
 </div>
 <script>
 
 const titles = {
+    users: "إدارة المستخدمين",
     dashboard: "لوحة التحكم",
     employees: "الموظفون",
     branches: "الفروع",
@@ -432,6 +433,7 @@ function showPage(page, button) {
 
     button.classList.add("active");
     if (page === "attendance") loadReport();
+    if (page === "users") loadUsers();
 }
 
 async function getData(endpoint) {
@@ -556,6 +558,10 @@ document.getElementById("branchesTable").innerHTML =
         branchFilter.replaceChildren(new Option("جميع الفروع", ""));
         branches.forEach(b => branchFilter.add(new Option(b.name, b.id)));
         branchFilter.value = selected;
+        if(currentRole === "branch" && branches.length === 1) {branchFilter.value = branches[0].id; branchFilter.disabled = true;}
+        const nb = document.getElementById("newBranch");
+        nb.replaceChildren(new Option("اختاري الفرع", ""));
+        branches.forEach(b => nb.add(new Option(b.name,b.id)));
 
         document.getElementById("extra").innerHTML =
             createTable(
@@ -578,6 +584,7 @@ document.getElementById("today").textContent =
     });
 
 let accessToken = null;
+let currentRole = null;
 
 document.getElementById("loginForm")
     .addEventListener("submit", async function(event) {
@@ -619,11 +626,14 @@ document.getElementById("loginForm")
 
         const data = await response.json();
 
-        if (data.role !== "admin") {
+        if (!["admin", "hr", "branch"].includes(data.role)) {
             throw new Error("ليس لديك صلاحية الدخول");
         }
 
         accessToken = data.access_token;
+        currentRole = data.role;
+        document.getElementById("usersNav").classList.toggle("hidden", currentRole !== "admin");
+        document.getElementById("branchForm").classList.toggle("hidden", currentRole !== "admin");
 
         document.getElementById("userName").textContent =
             data.full_name;
@@ -759,6 +769,33 @@ async function exportReport() {
 }
 for(const id of ["reportStart","reportEnd","reportBranch"]) document.getElementById(id).addEventListener("change",loadReport);
  document.getElementById("reportSearch").addEventListener("change",loadReport);
+
+const userMessage = document.getElementById("usersMessage");
+const newRole = document.getElementById("newRole");
+const newBranch = document.getElementById("newBranch");
+newRole.addEventListener("change",()=>{newBranch.disabled=newRole.value!=="branch";newBranch.required=!newBranch.disabled;});
+async function userWrite(url, method, data){
+    const r=await fetch(url,{method,headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},body:JSON.stringify(data)});
+    if(r.status===401){logout();throw new Error("انتهت الجلسة");}
+    if(!r.ok){const e=await r.json();throw new Error(typeof e.detail==="string"?e.detail:"تعذر حفظ الحساب");}
+}
+async function loadUsers(){
+    try{
+        const [users,branches]=await Promise.all([getData("/users"),getData("/branches")]);
+        const target=document.getElementById("usersTable");
+        target.innerHTML=createTable(["المستخدم","الاسم","الصلاحية","الفرع","الحالة","الإجراءات"],users.map(u=>[u.username,u.full_name,({admin:"مدير النظام",hr:"الموارد البشرية",branch:"مسؤول فرع"})[u.role],branches.find(b=>b.id===u.branch_id)?.name||"—",u.active?"مفعل":"معطل",""]));
+        target.querySelectorAll("tbody tr").forEach((tr,i)=>{
+            const u=users[i];if(u.role==="admin")return;
+            for(const [label,action] of [[u.active?"تعطيل":"تفعيل",()=>({active:!u.active})],["تغيير كلمة المرور",()=>{const p=prompt("كلمة مرور جديدة (12 حرفاً على الأقل)");return p===null?null:{password:p};}]]){
+                const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=async()=>{const data=action();if(!data)return;try{await userWrite("/users/"+u.id,"PATCH",data);userMessage.textContent="تم التحديث";await loadUsers();}catch(e){userMessage.textContent=e.message;}};tr.lastElementChild.append(b);
+            }
+        });
+    }catch(e){userMessage.textContent=e.message;}
+}
+document.getElementById("userForm").addEventListener("submit",async e=>{
+    e.preventDefault();const pw=document.getElementById("newPassword");
+    try{await userWrite("/users","POST",{username:document.getElementById("newUsername").value.trim(),full_name:document.getElementById("newFullName").value.trim(),password:pw.value,role:newRole.value,branch_id:newRole.value==="branch"?Number(newBranch.value):null});e.target.reset();newRole.dispatchEvent(new Event("change"));userMessage.textContent="تم إنشاء الحساب";await loadUsers();}catch(err){userMessage.textContent=err.message;}finally{pw.value="";}
+});
 </script>
 
 </body>
