@@ -1,1 +1,407 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SmartAttendance</title>
 
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: Tahoma, Arial, sans-serif;
+    background: #f4f6f9;
+    color: #243247;
+}
+
+.sidebar {
+    width: 250px;
+    background: #14283f;
+    color: white;
+    position: fixed;
+    right: 0;
+    top: 0;
+    height: 100vh;
+    padding: 20px;
+    overflow-y: auto;
+}
+
+.logo {
+    font-size: 23px;
+    font-weight: bold;
+    margin-bottom: 40px;
+}
+
+.sidebar button {
+    display: block;
+    width: 100%;
+    padding: 15px;
+    margin-bottom: 8px;
+    background: transparent;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    text-align: right;
+    cursor: pointer;
+    font-size: 15px;
+}
+
+.sidebar button:hover,
+.sidebar button.active {
+    background: #294761;
+}
+
+.main {
+    margin-right: 250px;
+    padding: 30px;
+}
+
+.header {
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
+    margin-bottom: 25px;
+}
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 20px;
+}
+
+.card {
+    background: white;
+    padding: 25px;
+    border-radius: 12px;
+    border-bottom: 4px solid #3279b7;
+}
+
+.card h3 {
+    font-size: 15px;
+    color: #64748b;
+}
+
+.card h2 {
+    font-size: 32px;
+    margin: 10px 0;
+}
+
+.panel {
+    background: white;
+    padding: 25px;
+    border-radius: 12px;
+    margin-top: 25px;
+    overflow-x: auto;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+th, td {
+    padding: 15px;
+    border-bottom: 1px solid #e5e7eb;
+    text-align: right;
+}
+
+th {
+    background: #f1f5f9;
+}
+
+.badge {
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 13px;
+}
+
+.check_in {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.check_out {
+    background: #dbeafe;
+    color: #1e40af;
+}
+
+.extra {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.hidden {
+    display: none;
+}
+
+@media (max-width: 700px) {
+    .sidebar {
+        position: relative;
+        width: 100%;
+        height: auto;
+    }
+
+    .main {
+        margin-right: 0;
+        padding: 15px;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<aside class="sidebar">
+
+    <div class="logo">SmartAttendance</div>
+
+    <button class="active" onclick="showPage('dashboard', this)">
+        لوحة التحكم
+    </button>
+
+    <button onclick="showPage('employees', this)">
+        الموظفون
+    </button>
+
+    <button onclick="showPage('branches', this)">
+        الفروع
+    </button>
+
+    <button onclick="showPage('devices', this)">
+        أجهزة البصمة
+    </button>
+
+    <button onclick="showPage('attendance', this)">
+        الحضور والانصراف
+    </button>
+
+    <button onclick="showPage('extra', this)">
+        البصمات الإضافية
+    </button>
+
+</aside>
+
+<main class="main">
+
+    <div class="header">
+        <h2 id="pageTitle">لوحة التحكم</h2>
+        <span id="today"></span>
+    </div>
+
+    <section id="dashboard">
+
+        <div class="cards">
+
+            <div class="card">
+                <h3>عدد الموظفين</h3>
+                <h2 id="employeeCount">0</h2>
+            </div>
+
+            <div class="card">
+                <h3>عدد الفروع</h3>
+                <h2 id="branchCount">0</h2>
+            </div>
+
+            <div class="card">
+                <h3>أجهزة البصمة</h3>
+                <h2 id="deviceCount">0</h2>
+            </div>
+
+            <div class="card">
+                <h3>حركات البصمة المعروضة</h3>
+                <h2 id="punchCount">0</h2>
+            </div>
+
+        </div>
+
+        <div class="panel">
+            <h3>أحدث حركات البصمة</h3>
+            <div id="recentPunches"></div>
+        </div>
+
+    </section>
+
+    <section id="employees" class="hidden panel"></section>
+    <section id="branches" class="hidden panel"></section>
+    <section id="devices" class="hidden panel"></section>
+    <section id="attendance" class="hidden panel"></section>
+    <section id="extra" class="hidden panel"></section>
+
+    <p id="errorMessage" style="color: red;"></p>
+
+</main>
+
+<script>
+
+const titles = {
+    dashboard: "لوحة التحكم",
+    employees: "الموظفون",
+    branches: "الفروع",
+    devices: "أجهزة البصمة",
+    attendance: "الحضور والانصراف",
+    extra: "البصمات الإضافية"
+};
+
+const punchNames = {
+    check_in: "حضور",
+    check_out: "انصراف",
+    extra: "بصمة إضافية"
+};
+
+function escapeHTML(value) {
+    const element = document.createElement("div");
+    element.textContent = value ?? "";
+    return element.innerHTML;
+}
+
+function showPage(page, button) {
+
+    document.querySelectorAll("main section").forEach(section => {
+        section.classList.add("hidden");
+    });
+
+    document.getElementById(page).classList.remove("hidden");
+    document.getElementById("pageTitle").textContent = titles[page];
+
+    document.querySelectorAll(".sidebar button").forEach(item => {
+        item.classList.remove("active");
+    });
+
+    button.classList.add("active");
+}
+
+async function getData(endpoint) {
+    const response = await fetch(endpoint);
+
+    if (!response.ok) {
+        throw new Error("تعذر تحميل البيانات");
+    }
+
+    return response.json();
+}
+
+function createTable(headers, rows) {
+
+    return `
+        <table>
+            <thead>
+                <tr>
+                    ${headers.map(h => `<th>${escapeHTML(h)}</th>`).join("")}
+                </tr>
+            </thead>
+            <tbody>
+                ${rows.map(row => `
+                    <tr>
+                        ${row.map(cell => `<td>${escapeHTML(cell)}</td>`).join("")}
+                    </tr>
+                `).join("")}
+            </tbody>
+        </table>
+    `;
+}
+
+function formatDate(value) {
+
+    const date = new Date(
+        /Z$|[+-]\d{2}:\d{2}$/.test(value)
+            ? value
+            : value + "+03:00"
+    );
+
+    return date.toLocaleString("ar-SA", {
+        timeZone: "Asia/Riyadh",
+        calendar: "gregory"
+    });
+}
+
+async function loadDashboard() {
+
+    try {
+
+        const [employees, branches, devices, punches] =
+            await Promise.all([
+                getData("/employees"),
+                getData("/branches"),
+                getData("/devices"),
+                getData("/punches")
+            ]);
+
+        document.getElementById("employeeCount").textContent = employees.length;
+        document.getElementById("branchCount").textContent = branches.length;
+        document.getElementById("deviceCount").textContent = devices.length;
+        document.getElementById("punchCount").textContent = punches.length;
+
+        const employeeName = id =>
+            employees.find(e => e.id === id)?.full_name || id;
+
+        const branchName = id =>
+            branches.find(b => b.id === id)?.name || id;
+
+        document.getElementById("employees").innerHTML =
+            createTable(
+                ["رقم الموظف", "الاسم", "الفرع"],
+                employees.map(e => [
+                    e.employee_number,
+                    e.full_name,
+                    branchName(e.branch_id)
+                ])
+            );
+
+        document.getElementById("branches").innerHTML =
+            createTable(
+                ["رقم الفرع", "اسم الفرع"],
+                branches.map(b => [b.id, b.name])
+            );
+
+        document.getElementById("devices").innerHTML =
+            createTable(
+                ["رمز الجهاز", "اسم الجهاز", "الفرع", "الموديل"],
+                devices.map(d => [
+                    d.device_code,
+                    d.name,
+                    branchName(d.branch_id),
+                    d.model
+                ])
+            );
+
+        const punchRows = records => records.map(p => [
+            employeeName(p.employee_id),
+            branchName(p.branch_id),
+            formatDate(p.device_datetime),
+            punchNames[p.punch_type] || p.punch_type
+        ]);
+
+        const headers = ["الموظف", "الفرع", "التاريخ والوقت", "النوع"];
+
+        document.getElementById("attendance").innerHTML =
+            createTable(headers, punchRows(punches));
+
+        document.getElementById("extra").innerHTML =
+            createTable(
+                headers,
+                punchRows(punches.filter(p => p.punch_type === "extra"))
+            );
+
+        document.getElementById("recentPunches").innerHTML =
+            createTable(headers, punchRows(punches.slice(0, 10)));
+
+    } catch (error) {
+        document.getElementById("errorMessage").textContent = error.message;
+    }
+}
+
+document.getElementById("today").textContent =
+    new Date().toLocaleDateString("ar-SA", {
+        calendar: "gregory",
+        timeZone: "Asia/Riyadh"
+    });
+
+loadDashboard();
+
+</script>
+
+</body>
+</html>
