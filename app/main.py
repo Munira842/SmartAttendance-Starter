@@ -1,5 +1,8 @@
 import jwt
-from datetime import timedelta
+from datetime import timedelta, date, time
+from io import BytesIO
+from openpyxl import Workbook
+from fastapi.responses import StreamingResponse
 from pwdlib import PasswordHash
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from datetime import datetime, timezone
@@ -13,8 +16,8 @@ from sqlalchemy import create_engine, String, DateTime, ForeignKey, Integer, Boo
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./attendance.db")
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+if DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL.split("://", 1)[1]
 
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args)
@@ -369,46 +372,66 @@ def get_my_account(
         "role": user.role,
         "branch_id": user.branch_id
     }
-def get_current_user(
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-):
-    try:
-        payload = jwt.decode(
-            token,
-            JWT_SECRET,
-            algorithms=[JWT_ALGORITHM],
-            options={"require": ["sub", "exp"]}
-        )
-
-        user_id = int(payload["sub"])
-
-    except (jwt.InvalidTokenError, ValueError, KeyError):
-        raise HTTPException(
-            status_code=401,
-            detail="جلسة غير صالحة أو منتهية",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-
-    user = db.get(User, user_id)
-
-    if not user or not user.active:
-        raise HTTPException(
-            status_code=401,
-            detail="الحساب غير متاح"
-        )
-
-    return user
 
 
-@app.get("/me")
-def get_my_account(
-    user: User = Depends(get_current_user)
-):
-    return {
-        "id": user.id,
-        "username": user.username,
-        "full_name": user.full_name,
-        "role": user.role,
-        "branch_id": user.branch_id
-    }
+REPORT_HEADERS = ["رقم الموظف", "الاسم", "الفرع", "التاريخ", "الحضور", "الانصراف", "ساعات العمل", "بصمات إضافية"]
+
+def report_rows(db, start_date, end_date, branch_id, search):
+    if end_date < start_date or (end_date - start_date).days > 365:
+        raise HTTPException(400, "اختاري فترة صحيحة لا تتجاوز 366 يوماً")
+    start = datetime.combine(start_date, time.min, RIYADH)
+    end = datetime.combine(end_date + timedelta(days=1), time.min, RIYADH)
+    # SQLite drops timezone offsets; existing naive timestamps are treated as Riyadh local time.
+    sqlite = engine.dialect.name == "sqlite"
+    if sqlite:
+        start, end = start.replace(tzinfo=None), end.replace(tzinfo=None)
+    stmt = select(Punch, Employee, Branch).join(Employee, Punch.employee_id == Employee.id).join(Branch, Punch.branch_id == Branch.id).where(Punch.device_datetime >= start, Punch.device_datetime < end)
+    if branch_id is not None:
+        stmt = stmt.where(Punch.branch_id == branch_id)
+    groups = {}
+    for punch, employee, branch in db.execute(stmt.order_by(Punch.device_datetime, Punch.id)):
+        if search and search.casefold() not in (employee.full_name + " " + employee.employee_number).casefold():
+            continue
+        dt = punch.device_datetime
+        dt = dt.astimezone(RIYADH) if dt.tzinfo else dt.replace(tzinfo=RIYADH)
+        key = (dt.date(), employee.id, branch.id)
+        g = groups.setdefault(key, [employee.employee_number, employee.full_name, branch.name, [], [], 0])
+        if punch.punch_type == "check_in": g[3].append(dt)
+        elif punch.punch_type == "check_out": g[4].append(dt)
+        else: g[5] += 1
+    rows = []
+    for (day, _, _), g in sorted(groups.items()):
+        a = min(g[3], default=None)
+        b = min(g[4], default=None)
+        minutes = int((b-a).total_seconds() // 60) if a and b and b >= a else None
+        rows.append([*g[:3], day.isoformat(), a.strftime("%H:%M") if a else "—", b.strftime("%H:%M") if b else "—", f"{minutes//60}:{minutes%60:02d}" if minutes is not None else "—", g[5]])
+    return rows
+
+@app.get("/reports/attendance", dependencies=[Depends(require_admin)])
+def attendance_report(start_date: date, end_date: date, branch_id: int | None = None, search: str = "", db: Session = Depends(get_db)):
+    return {"headers": REPORT_HEADERS, "rows": report_rows(db, start_date, end_date, branch_id, search)}
+
+@app.get("/reports/attendance/excel", dependencies=[Depends(require_admin)])
+def attendance_excel(start_date: date, end_date: date, branch_id: int | None = None, search: str = "", db: Session = Depends(get_db)):
+    rows = report_rows(db, start_date, end_date, branch_id, search)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Attendance"
+    ws.sheet_view.rightToLeft = True
+    ws.append(REPORT_HEADERS)
+    for row in rows:
+        ws.append(row)
+        for cell in ws[ws.max_row]:
+            if isinstance(cell.value, str): cell.data_type = "s"
+    from openpyxl.styles import Font, PatternFill
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="14283F")
+    for col, width in zip("ABCDEFGH", [18, 30, 24, 16, 14, 14, 18, 20]):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return StreamingResponse(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="attendance-{start_date}-{end_date}.xlsx"'})
