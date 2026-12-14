@@ -19,7 +19,20 @@ RIYADH = ZoneInfo("Asia/Riyadh")
 
 class Base(DeclarativeBase):
     pass
+class User(Base):
+    __tablename__ = "users"
 
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(
+        String(100), unique=True, index=True
+    )
+    password_hash: Mapped[str] = mapped_column(String(255))
+    full_name: Mapped[str] = mapped_column(String(160))
+    role: Mapped[str] = mapped_column(String(30), default="hr")
+    branch_id: Mapped[int | None] = mapped_column(
+        ForeignKey("branches.id"), nullable=True
+    )
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
 class Branch(Base):
     __tablename__ = "branches"
     id: Mapped[int] = mapped_column(primary_key=True)
