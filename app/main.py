@@ -110,7 +110,9 @@ def startup():
 
 @app.get("/")
 def home():
-    return {"app": "SmartAttendance", "status": "running"}
+    return FileResponse(
+        Path(__file__).parent / "static" / "index.html"
+    )
 
 @app.get("/health")
 def health():
