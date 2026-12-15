@@ -502,3 +502,23 @@ def attendance_excel(start_date: date, end_date: date, branch_id: int | None = N
     wb.save(output)
     output.seek(0)
     return StreamingResponse(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="attendance-{start_date}-{end_date}.xlsx"'})
+# ZKTeco ADMS - Connection Test
+
+from fastapi import Request
+from fastapi.responses import PlainTextResponse
+
+
+@app.get("/iclock/cdata")
+@app.post("/iclock/cdata")
+async def adms_cdata(request: Request):
+    return PlainTextResponse("TEST ONLY", status_code=503)
+
+
+@app.get("/iclock/getrequest")
+async def adms_getrequest(request: Request):
+    return PlainTextResponse("TEST ONLY", status_code=503)
+
+
+@app.post("/iclock/devicecmd")
+async def adms_devicecmd(request: Request):
+    return PlainTextResponse("TEST ONLY", status_code=503)
